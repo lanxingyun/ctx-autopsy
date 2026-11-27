@@ -58,6 +58,15 @@ export function biggestMessages(messages, top = 5) {
 }
 
 export function analyzeRequest(body, { window = 1_048_576 } = {}) {
+  // ★ 2026-11-27：顶层是数组时按 messages 理解。真实 dump 里有人只存
+  // `[{role,content}, ...]`（把 messages 单独截出来发给人看），
+  // 这时按 `Object.entries(array)` 拆会把下标 0/1/2 当成字段名，
+  // 屏幕印出 "0 — ~1 tok"，读数看着像真的、其实什么都没说。
+  // 判据：**能一眼看懂的形状，就别让它走到"字段名是数字"那条路。**
+  //
+  // 这里再包一次是给直接调用方（自测、别的脚本）用的；CLI 路径已在
+  // cmdRequest 入口包过，包两次是幂等的（{messages:[...]} 不是数组）。
+  if (Array.isArray(body)) body = { messages: body };
   const { parts, totalBytes, totalTokens } = decomposeRequest(body);
   const biggest = biggestMessages(body?.messages);
   const hidden = parts.filter((p) => p.kind === "hidden" && p.share > 0.15);

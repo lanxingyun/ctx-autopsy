@@ -260,6 +260,77 @@ export function selftest() {
     eq(stripBanner('PLAINTEXT DUMP\nheader\n{"a":1}'), '{"a":1}');
   });
 
+  // ★ 2026-11-27：原来只测了"banner + 对象"，没测"banner + 数组"和"纯数组"。
+  //   实测纯数组 `[{"role":"user","content":"hi"}]` 会被切成
+  //   `{"role":"user","content":"hi"}]` ⇒ 报 `Unexpected non-whitespace
+  //   character after JSON at position N`，N 指向文件末尾（文件本身是合法的）。
+  //   判据：**能整体解析的文本不要改写它。**
+  check("stripBanner leaves a top-level array untouched", () => {
+    eq(stripBanner('[{"role":"user","content":"hi"}]'), '[{"role":"user","content":"hi"}]');
+  });
+
+  check("stripBanner still strips a banner before an array", () => {
+    eq(stripBanner('PLAINTEXT DUMP\n[{"a":1}]'), '[{"a":1}]');
+  });
+
+  // ★ 2026-11-27：banner 自己带方括号是常见写法（"PLAINTEXT DUMP [do not edit]"）。
+  //   只取"第一个 { 或 ["会切到 banner 里那个 [ ⇒ 切出 `[do not edit]...`，
+  //   比不切更坏。这里断言"挑的是真的能解析成 JSON 的那个起点"。
+  check("stripBanner ignores brackets inside the banner", () => {
+    eq(stripBanner('PLAINTEXT DUMP [do not edit]\n[{"a":1}]'), '[{"a":1}]');
+    eq(stripBanner('DUMP [v2] note\n{"a":1}'), '{"a":1}');
+  });
+
+  check("stripBanner leaves unparseable text to the caller", () => {
+    // 一个 `{`/`[` 都解析不通时保持旧行为：切到第一个 `{`，
+    // 让下游的 JSON.parse 报出真实错误，而不是在这里吞掉。
+    eq(stripBanner("no json here at all"), "no json here at all");
+    eq(stripBanner('banner\n{"a": }'), '{"a": }');
+  });
+
+  check("stripBanner leaves plain object untouched", () => {
+    eq(stripBanner('{"a":1}'), '{"a":1}');
+  });
+
+  check("readJsonRequest accepts a top-level messages array", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ctxlens-"));
+    try {
+      const f = join(dir, "arr.json");
+      writeFileSync(f, '[{"role":"user","content":"hi"}]');
+      const body = readJsonRequest(f);
+      eq(Array.isArray(body), true);
+      eq(body.length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  check("analyzeRequest treats a top-level array as messages", () => {
+    const r = analyzeRequest([{ role: "user", content: "hi there" }], { window: 1_000_000 });
+    eq(r.parts.length, 1);
+    eq(r.parts[0].key, "messages");
+    eq(r.parts[0].kind, "messages");
+    eq(r.biggest.length, 1);
+    eq(r.biggest[0].role, "user");
+  });
+
+  // ★ 2026-11-27：只在 analyzeRequest 里包数组不够 —— prescribe 用
+  //   `body?.messages` 读消息，数组上没有这个属性 ⇒ 处方会说"没有消息可折叠"，
+  //   而屏幕上方明明列着 largest single messages。判据：同一个 body 交给
+  //   两个消费者，形状必须一致。这里断言"包过之后处方能看见消息"。
+  check("prescribe sees messages when body came in as a top-level array", () => {
+    const msgs = [];
+    for (let i = 0; i < 6; i++) msgs.push({ role: "user", content: "x".repeat(200) });
+    const wrapped = { messages: msgs };
+    const r = analyzeRequest(wrapped, { window: 100 });
+    const plan = prescribe(wrapped, r, { window: 100 });
+    // 必须有一个"折叠消息"的步骤，而不是 unsplittable / 空。
+    // `total` 在 step 上，不在 plan 顶层（第一版断言写错了，被这条自己抓出来）。
+    const foldStep = plan.steps.find((s) => s.kind === "fold-history");
+    eq(Boolean(foldStep), true);
+    eq(foldStep.total, 6);
+  });
+
   check("readSession counts unparsable lines instead of dying", () => {
     const dir = mkdtempSync(join(tmpdir(), "ctxlens-"));
     try {

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- `request` accepts a request body whose top level is the messages array itself
+  (`[{"role":"user","content":"hi"}]`). It used to be sliced at the first `{`, which produced
+  `Unexpected non-whitespace character after JSON at position N` pointing at end-of-file on a
+  file that `JSON.parse` accepts as-is. `stripBanner()` now returns the text untouched when it
+  already parses, and only looks for the first `{` *or* `[` when it does not.
+- A top-level array is reported as the `messages` field instead of numeric keys (`0`, `1`, `2`),
+  and `--prescribe` sees those messages — it reads `body?.messages`, so the array is wrapped once
+  at the CLI entry point where both consumers get the same shape.
+- `stripBanner()` no longer slices at a bracket that appears *inside* the banner. It tries each
+  `{`/`[` candidate until one actually parses, so `PLAINTEXT DUMP [do not edit]` followed by a
+  JSON body is read correctly; text with no parseable JSON keeps the old behavior and lets the
+  downstream error surface.
+- Selftest grows 29 → 37 cases covering plain object, banner + object, banner + array, bare array,
+  brackets inside the banner, and unparseable input.
+
 ## 0.3.1 — 2026-11-20
 
 - Package the changelog that README links to: `CHANGELOG.md` is now in `files`; the npm tarball

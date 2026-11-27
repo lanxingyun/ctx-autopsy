@@ -27,7 +27,42 @@ export function readZstd(file) {
   return raw;
 }
 
+/**
+ * 去掉人写在请求体前面的一段说明（"PLAINTEXT DUMP" 之类）。
+ *
+ * ★ 2026-11-27 修：原来无条件切到第一个 `{`。请求体顶层是**数组**时
+ *   （`[{"role":"user",...}]`，OpenAI/Anthropic 都允许直接发 messages 数组），
+ *   第一个 `{` 在数组元素里 ⇒ 切出来是 `{"role":...}]` ⇒ 报
+ *   `Unexpected non-whitespace character after JSON at position N`，
+ *   而 N 指向文件**末尾**。文件是合法的，错在这个函数先切了一刀 ——
+ *   用户会去查文件结尾，查到的是个没问题的字节。
+ *
+ *   判据：**能整体解析的文本不要改写它。** 先试整份，成功就原样返回；
+ *   失败了才按"第一条能解析成 JSON 的起始符"切（`{` 或 `[` 都试）。
+ *
+ *   为什么不是"取第一个 `{` 或 `[`"：banner 里自己带方括号很常见
+ *   （`PLAINTEXT DUMP [do not edit]`），取到那个 `[` 会切出更坏的文本。
+ *   所以逐个候选起点试解析，取第一个真的解析得通的。
+ */
 export function stripBanner(text) {
+  try {
+    JSON.parse(text);
+    return text; // 本来就是完整 JSON（含顶层数组），一个字都不动
+  } catch {
+    // 落到下面按 banner 处理
+  }
+  const re = /[[{]/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const cand = text.slice(m.index);
+    try {
+      JSON.parse(cand);
+      return cand;
+    } catch {
+      // 这个起点不是 JSON 的开头，试下一个
+    }
+  }
+  // 一个都解析不通：保持旧行为（切到第一个 `{`），让下游报出真实错误
   const i = text.indexOf("{");
   return i <= 0 ? text : text.slice(i);
 }

@@ -50,7 +50,13 @@ function has(name) {
 }
 
 function cmdRequest(file) {
-  const body = readJsonRequest(file);
+  let body = readJsonRequest(file);
+  // ★ 2026-11-27：顶层是数组时先包成 { messages } 再往下传。
+  //   只在 analyzeRequest 里包不够 —— prescribe.js 用 `body?.messages`
+  //   读消息，数组上没有这个属性 ⇒ 处方会说"没有消息可折叠"，
+  //   而屏幕上明明列着 largest single messages。
+  //   判据：**同一个 body 交给两个消费者，形状必须一致。**
+  if (Array.isArray(body)) body = { messages: body };
   const window = opt("--window", 1_048_576);
   const r = analyzeRequest(body, { window });
   const plan = prescribe(body, r, { window });
