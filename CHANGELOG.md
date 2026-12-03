@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 — 2026-12-03
+
+- `session` 按事件类型记 token（`tokensByType` / `topTypes`），最重轮展开类型占比。
+- `session` 检测重试风暴（≥3 次重试）+ 实际观测到的失败码；原因取 finish 事件的 `code`，不取 `policyKey`。
+- selftest 37 → 41。发布渠道：GitHub Release（npm registry 仍停在 0.2.0，本机未登录 npm）。
+
 ## Unreleased
 
 - `session` now detects **retry storms** — the actionable "why" behind a fat turn. Retries
