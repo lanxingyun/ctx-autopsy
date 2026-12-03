@@ -143,6 +143,12 @@ function cmdSession(target) {
     console.log("\nheaviest turns");
     for (const t of r.heaviest.slice(0, top)) {
       console.log(`  turn ${String(t.turn).padStart(4)}  ${fmtTokens(t.tokens).padStart(9)} tok  ${String(t.events).padStart(5)} events  ${fmtBytes(t.bytes)}`);
+      // 这一轮的钱花在哪类事件上——条数会骗人（628 条 assistant/message 可能只是小消息），
+      // token 才是真的。只在最重的轮次展开，避免把整屏刷满。
+      for (const p of t.topTypes ?? []) {
+        const share = t.tokens > 0 ? (p.tokens / t.tokens) * 100 : 0;
+        console.log(`        ${p.type.padEnd(24)} ${fmtTokens(p.tokens).padStart(9)} tok  ${share.toFixed(0).padStart(3)}%`);
+      }
     }
   }
   // 会话模式只有"确实是一次超窗发送失败"才退 1；原始累积超窗不算证据

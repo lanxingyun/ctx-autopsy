@@ -116,12 +116,25 @@ export function analyzeSession(events, { window = 1_048_576, badLines = 0 } = {}
 
     const text = JSON.stringify(ev?.data ?? ev);
     const bytes = Buffer.byteLength(text, "utf8");
-    const rec = turns.get(turnNo) ?? { turn: turnNo, bytes: 0, tokens: 0, events: 0, types: {} };
+    const rec = turns.get(turnNo) ?? {
+      turn: turnNo,
+      bytes: 0,
+      tokens: 0,
+      events: 0,
+      types: {},
+      // ★ 2026-12-03：`types` 只数事件条数，回答不了"这一轮的钱花在哪类事件上"。
+      //   真实事故里 turn 3 有 1.82M tok，但 1782 个事件里是 tool/result 撑大的
+      //   还是 assistant 反复重读历史撑大的，条数看不出来。按事件类型记 token，
+      //   才能兑现"see where the tokens went"这句承诺。
+      tokensByType: {},
+    };
+    const tokens = estimateTokens(text);
     rec.bytes += bytes;
-    rec.tokens += estimateTokens(text);
+    rec.tokens += tokens;
     rec.events += 1;
     const ty = ev?.type ?? "?";
     rec.types[ty] = (rec.types[ty] ?? 0) + 1;
+    rec.tokensByType[ty] = (rec.tokensByType[ty] ?? 0) + tokens;
     turns.set(turnNo, rec);
 
     if (ev?.type === "turn/end") {
@@ -138,6 +151,13 @@ export function analyzeSession(events, { window = 1_048_576, badLines = 0 } = {}
   }
 
   const list = [...turns.values()].sort((a, b) => a.turn - b.turn);
+  // 每轮按 token 排的前几类事件——"钱花在哪"的直接答案，条数多不等于 token 多。
+  for (const rec of list) {
+    rec.topTypes = Object.entries(rec.tokensByType)
+      .map(([type, tokens]) => ({ type, tokens }))
+      .sort((a, b) => b.tokens - a.tokens)
+      .slice(0, 3);
+  }
   let overflowTurn = null;
   // 注意：会话日志是"累积"的，但请求体通常小于累积值——压缩会把旧历史折叠，
   // 且请求里还有日志里没有的隐藏字段。这里只报"原始累积第一次超过窗口"，

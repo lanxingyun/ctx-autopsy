@@ -177,6 +177,33 @@ export function selftest() {
     eq(r.preludeEvents, 1);
   });
 
+  // ★ 2026-12-03：按事件类型记 token —— "where the tokens went" 在 session 模式的老缺口。
+  //   条数会把人带偏（一个 5000 字的 tool/result 顶 50 条小消息），所以断言必须落在 token 上。
+  check("session attributes tokens to event types", () => {
+    const r = analyzeSession(mkEvents());
+    const t2 = r.turns.find((t) => t.turn === 2);
+    // turn 2 只有一条 tool/result 撑着：它的 token 应该是该轮绝对大头
+    const tr = t2.tokensByType["tool/result"];
+    ok(tr > 0, "tool/result should carry tokens");
+    eq(t2.topTypes[0].type, "tool/result");
+    ok(tr / t2.tokens > 0.8, "single big tool/result should dominate its turn by token");
+  });
+
+  check("session token-by-type is independent of event count", () => {
+    // 反例：一个类型事件很多但每条都很小，另一个类型只有一条却很大。
+    // 按条数前者赢，按 token 后者赢——测的就是这个区分。
+    const events = [
+      { type: "turn/start", data: { turn: 1 } },
+      ...Array.from({ length: 30 }, () => ({ type: "step/end", data: { turn: 1, x: "a" } })),
+      { type: "tool/result", data: { turn: 1, text: "x".repeat(3000) } },
+    ];
+    const r = analyzeSession(events);
+    const t = r.turns[0];
+    ok((t.types["step/end"] ?? 0) > (t.types["tool/result"] ?? 0), "step/end wins by count");
+    ok(t.tokensByType["tool/result"] > (t.tokensByType["step/end"] ?? 0), "tool/result wins by token");
+    eq(t.topTypes[0].type, "tool/result");
+  });
+
   // ---- prescription ----
   check("no prescription when the body already fits", () => {
     const body = { messages: [{ role: "user", content: "hi" }] };

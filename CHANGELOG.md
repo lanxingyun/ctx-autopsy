@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `session` now shows where the tokens went per turn: each heavy turn lists its top event types
+  by **token**, not event count (`assistant/message 1.45M tok 80%`, `tool/result 176k 10%`, …).
+  Before, the tool reported a turn's total but not which events inflated it, even though it was
+  already counting events by type — it just never counted their tokens. This came from a real
+  autopsy: a 1.82M-token turn looked like a tool-result flood but was 80% repeated assistant
+  messages; event counts could not tell the two apart. Selftest 37 → 39 asserts token share can
+  disagree with event count (one big `tool/result` beats 30 tiny `step/end` events on token).
+  `tokensByType` and `topTypes` are in `--json` output and on each turn object.
+
 - `request` accepts a request body whose top level is the messages array itself
   (`[{"role":"user","content":"hi"}]`). It used to be sliced at the first `{`, which produced
   `Unexpected non-whitespace character after JSON at position N` pointing at end-of-file on a
