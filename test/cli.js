@@ -72,6 +72,8 @@ try {
   run("session prescribe shows retry-storm lever", ["session", ses, "--prescribe"], 0, /retry-storm \(lever: self\)/);
   run("session prescribe json has prescription", ["session", ses, "--prescribe", "--json"], 0, /"prescription"/);
   run("latest + file on session", ["session", req, "--latest"], 2, /cannot be combined/);
+  run("corpus aggregates", ["corpus", dir], 0, /sessions\s+\d+.*context\/413 deaths/);
+  run("corpus json", ["corpus", dir, "--json"], 0, /"deathCodes"/);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

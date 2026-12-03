@@ -97,7 +97,7 @@ git clone https://github.com/lanxingyun/ctx-autopsy
 cd ctx-autopsy
 npm link                 # 把 ctx-autopsy 放到 PATH；不想全局链接就始终用 node src/cli.js
 ctx-autopsy --help
-npm test                 # 46 条单元自测 + 12 条 CLI 契约
+npm test                 # 47 条单元自测 + 14 条 CLI 契约
 ```
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -128,6 +128,15 @@ ctx-autopsy session file --top 10 --json
 输出：事件数、轮次数、累积 token（**日志累积，不是请求大小**）、最后一条 `turn/end` 的错误原文、最重的几轮；每轮还展开**按 token 排名前 3 的事件类型**（`assistant/message 1.45M tok 80%`），并单列**重试风暴**（≥3 次重试的轮次 + 实际观测到的失败码，如 `QUOTA(observed)`, `SERVER(observed)`）。
 
 重试风暴是"这一轮为什么这么大"的可修答案：每次重试把整段上下文重发一遍，所以 `assistant/message` 的 token 被反复累计——症状是 token 洪泛，病因是限流/上游错误触发的重试，杠杆在退避 / 少重试 / 缩小重发，不在压缩历史。原因只取 finish 事件里**实际观测到**的 `code`，不把配置的重试策略（`policyKey` 里"允许重试"的类别）误报成"发生了的错"。支持明文 `.jsonl` 与压缩 `.jsonl.zstd`，坏行只计数不中断。
+
+### 批量验尸（一批会话）
+
+```bash
+ctx-autopsy corpus ~/.dsh                    # 扫一个目录下所有会话（含 profiles/*/sessions-isolated/）
+ctx-autopsy corpus ~/.dsh --json
+```
+
+把"一批会话为什么死"做成可复现的聚合视图：死亡码直方图、重试风暴分布（按实际观测失败码）、token 按事件类型的归属——**每条都带分母**。真实发现：几百个死亡会话里只有个位数死于 context/413，多数是上游错误 / 配额 / 重试风暴。这也是这条命令存在的理由——过去它是一次性临时脚本，装了工具的人复现不出来。
 
 ### 退出码
 

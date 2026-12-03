@@ -15,7 +15,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isLatestTarget, parseArgs } from "./args.js";
 import { analyzeRequest, analyzeSession } from "./analyze.js";
-import { findLatestSession, readJsonRequest, readSession } from "./parse.js";
+import { findLatestSession, readJsonRequest, readSession, readSessionDir } from "./parse.js";
+import { analyzeCorpus } from "./corpus.js";
 import { prescribe } from "./prescribe.js";
 import { fmtBytes, fmtTokens } from "./tokens.js";
 import { prescribeSession } from "./prescribe-session.js";
@@ -30,6 +31,7 @@ function usage() {
 Usage:
   ctx-autopsy request <file.json>       拆一次请求体的顶层字段
   ctx-autopsy session <file.jsonl[.zstd]|--latest>   按轮次拆会话日志
+  ctx-autopsy corpus <dir>              批量验尸一批会话，给聚合视图（带分母）
   ctx-autopsy --selftest                跑内建自测
 
 Options:
@@ -183,6 +185,33 @@ function cmdSession(target) {
   return overflowed ? 1 : 0;
 }
 
+function cmdCorpus(dir) {
+  if (!dir || !existsSync(dir)) {
+    console.error(`no such directory: ${dir ?? "(none)"}`);
+    return 2;
+  }
+  const sessions = readSessionDir(dir);
+  const r = analyzeCorpus(sessions, { window: opt("--window", 1_048_576), top: opt("--top", 8) });
+  if (has("--json")) {
+    console.log(JSON.stringify(r, null, 2));
+  } else {
+    console.log(`corpus     ${dir}`);
+    console.log(`sessions   ${r.sessions} · with last error ${r.sessionsWithDeath} · context/413 deaths ${r.contextDeaths} · unparsable lines ${r.parseFailures}`);
+    const ss = r.storms;
+    console.log(`storms     ${ss.sessions}/${r.sessions} sessions (${(ss.stormShare * 100).toFixed(1)}%) · ${ss.events} storms · ${ss.retries} retries`);
+    for (const c of ss.byCause) console.log(`           cause ${c.code} ×${c.count}`);
+    if (ss.heaviest) {
+      console.log(`           heaviest: ${ss.heaviest.file} turn ${ss.heaviest.turn} — ${ss.heaviest.retries} retries [${ss.heaviest.reasons.join(", ") || "?"}]`);
+    }
+    console.log("death codes");
+    for (const c of r.deathCodes) console.log(`           ${c.code} ×${c.count}`);
+    console.log("tokens by event type");
+    for (const t of r.tokensByType) console.log(`           ${t.type} ~${fmtTokens(t.tokens)}`);
+    console.log(`  ${r.note}`);
+  }
+  return 0;
+}
+
 function main() {
   if (args.length === 0 || has("--help") || has("-h")) {
     usage();
@@ -220,6 +249,7 @@ function main() {
   try {
     if (cmd === "request") return cmdRequest(target);
     if (cmd === "session") return cmdSession(target);
+    if (cmd === "corpus") return cmdCorpus(target);
     console.error(`unknown command: ${cmd}`);
     usage();
     return 2;

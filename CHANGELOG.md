@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.4 — 2026-12-03
+
+- `ctx-autopsy corpus <dir>` — batch post-mortem over a directory of session logs. The tool's most
+  valuable finding (only 9 of ~500 dead sessions died of context/413; most died of upstream errors /
+  quota / retry storms) was previously produced by a one-off script that no installer could reproduce.
+  Now it is a first-class command: storm distribution, death-code histogram and token-by-event-type
+  attribution, each with denominators. `--json` for machine use.
+  A depth-limit bug (cutoff 3 → 335/464 sessions, missing all isolated-profile sessions) was caught
+  by cross-checking against an earlier probe and fixed to depth 6.
+- Explicitly did **not** add "waste tokens per retry" estimation: log events are deltas and the full
+  context is re-sent at the API boundary, so such an estimate has huge error — reporting it as "waste"
+  is exactly the "estimate billed as invoice" failure this tool warns against.
+
 ## 0.3.3 — 2026-12-03
 
 - `session --prescribe` now gives **remedies**, not just diagnosis. A 493-session autopsy showed only

@@ -13,6 +13,7 @@ import { isLatestTarget, parseArgs } from "./args.js";
 import { findLatestSession, readJsonRequest, readSession, stripBanner } from "./parse.js";
 import { prescribe } from "./prescribe.js";
 import { prescribeSession } from "./prescribe-session.js";
+import { analyzeCorpus } from "./corpus.js";
 import { estimateTokens } from "./tokens.js";
 
 export function selftest() {
@@ -504,6 +505,41 @@ export function selftest() {
     ok(hint, "hint present");
     eq(hint.priority, "low");
     ok(hint.action.includes("不是超窗证据"));
+  });
+
+  // ★ 2026-12-03：corpus 把 493 验尸口径固化进工具，装了工具的人能复现。
+  check("analyzeCorpus aggregates with denominators and observed causes", () => {
+    const kill = (code) => [
+      { type: "turn/start", data: { turn: 1 } },
+      {
+        type: "turn/end",
+        data: { turn: 1, reason: { kind: "error", error: { code, message: code } } },
+      },
+    ];
+    const storm = (code) => [
+      { type: "turn/start", data: { turn: 1 } },
+      ...Array.from({ length: 4 }, (_, i) => ({ type: "llm/retry", data: { turn: 1, retry: i + 1 } })),
+      { type: "assistant/attempt", data: { turn: 1, stream: [{ chunk: { type: "finish", reason: { kind: "error", failure: { code } } } }] } },
+    ];
+    const r = analyzeCorpus(
+      [
+        { file: "a", events: kill("SERVER"), badLines: 0 },
+        { file: "b", events: kill("CONTEXT_WINDOW_EXCEEDED"), badLines: 0 },
+        { file: "c", events: storm("RATE_LIMIT"), badLines: 0 },
+        { file: "d", events: [], badLines: 2 },
+      ],
+      { window: 1_048_576 },
+    );
+    eq(r.sessions, 4);
+    eq(r.sessionsWithDeath, 2);
+    eq(r.contextDeaths, 1);
+    eq(r.parseFailures, 2);
+    eq(r.storms.sessions, 1);
+    eq(r.storms.events, 1);
+    eq(r.storms.retries, 4);
+    const c = r.storms.byCause.find((x) => x.code === "RATE_LIMIT(observed)");
+    ok(c && c.count === 1, "storm cause from observed code");
+    ok(r.deathCodes.some((x) => x.code === "SERVER" && x.count === 1));
   });
 
   return { pass, fail, failures };

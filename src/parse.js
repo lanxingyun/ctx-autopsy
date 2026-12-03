@@ -95,6 +95,40 @@ export function readSession(file) {
   return { events, badLines, format: isZstd ? "jsonl.zstd" : "jsonl" };
 }
 
+/** 读一个目录下所有会话日志（支持两层子目录），供 corpus 聚合。返回 [{file, ...readSession}] */
+export function readSessionDir(root) {
+  const files = [];
+  // ★ 2026-12-03：会话日志有两处落点——~/.dsh/sessions/<ws>/<session>/file（深度 4），
+  //   以及 ~/.dsh/profiles/<name>/sessions-isolated/<ws>/<session>/file（深度 6）。
+  //   初版 cutoff=3 只扫到 335/464，把隔离 profile 下的 129 个全漏了——聚合视图
+  //   会凭空少 28%。放宽到 6，和 findLatestSession 的"两层"注释区分开：那是找最新，
+  //   这里是要全量，口径不同。
+  const walk = (dir, depth) => {
+    if (depth > 6) return;
+    let names;
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      const p = join(dir, n);
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walk(p, depth + 1);
+      else if (n === "session.v4.jsonl.zstd" || n.endsWith(".jsonl.zstd") || n.endsWith(".jsonl")) {
+        files.push(p);
+      }
+    }
+  };
+  walk(root, 0);
+  return files.map((file) => ({ file, ...readSession(file) }));
+}
+
 /** 找目录下最新的会话日志（支持 <dir>/<工作区>/<会话>/file 两层） */
 export function findLatestSession(root) {
   const candidates = [];
