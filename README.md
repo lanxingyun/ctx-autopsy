@@ -107,7 +107,9 @@ ctx-autopsy session --latest            # 取最新的
 ctx-autopsy session file --top 10 --json
 ```
 
-输出：事件数、轮次数、累积 token（**日志累积，不是请求大小**）、最后一条 `turn/end` 的错误原文、最重的几轮。支持明文 `.jsonl` 与压缩 `.jsonl.zstd`，坏行只计数不中断。
+输出：事件数、轮次数、累积 token（**日志累积，不是请求大小**）、最后一条 `turn/end` 的错误原文、最重的几轮；每轮还展开**按 token 排名前 3 的事件类型**（`assistant/message 1.45M tok 80%`），并单列**重试风暴**（≥3 次重试的轮次 + 实际观测到的失败码，如 `QUOTA(observed)`, `SERVER(observed)`）。
+
+重试风暴是"这一轮为什么这么大"的可修答案：每次重试把整段上下文重发一遍，所以 `assistant/message` 的 token 被反复累计——症状是 token 洪泛，病因是限流/上游错误触发的重试，杠杆在退避 / 少重试 / 缩小重发，不在压缩历史。原因只取 finish 事件里**实际观测到**的 `code`，不把配置的重试策略（`policyKey` 里"允许重试"的类别）误报成"发生了的错"。支持明文 `.jsonl` 与压缩 `.jsonl.zstd`，坏行只计数不中断。
 
 ### 退出码
 
@@ -122,7 +124,8 @@ ctx-autopsy session file --top 10 --json
 ## 它是怎么算的
 
 - **按顶层字段拆**，而不是只数 `messages`。分类：`messages` / `system` / `tools` / `hidden`。大头经常在 `hidden`。
-- **按轮次拆会话**：用 `data.turn` / `data.turnId` 归组（没有就沿用上一轮），第一轮之前的事件单独计为 `prelude`，不污染轮表。
+- **按轮次拆会话**：用 `data.turn` / `data.turnId` 归组（没有就沿用上一轮），第一轮之前的事件单独计为 `prelude`，不污染轮表。每轮按事件类型累计 token（`tokensByType` / `topTypes`），条数会骗人（一条大 tool 结果 vs 一堆小消息），token 才是权重。
+- **重试风暴**：同轮 ≥3 次 `llm/retry` / `llm/retry-started` 记为风暴；失败码从 `assistant/attempt` 的 finish 事件 `chunk.reason.failure.code` 取，**不从 `policyKey` 取**（那是配置策略，会把所有"允许重试"的类别都列上，造成误诊）。
 - **处方**：先试安全档，再试材料档（省得动的工具），最后才折叠历史；每步都算"执行后还剩多少"。
 - **token 估算（CJK 感知）**：CJK 字符 ≈ 1 token/字，其余 ≈ 4 字符/token。与 provider usage 行偏差约 ±15%——判断"谁在吃窗口"够用，报销不够。
 - **压缩边界**：标出"单条最大消息"和"非对话字段"，因为这两类是压缩器压不动的。
@@ -146,7 +149,10 @@ ctx-autopsy session file --top 10 --json
 
 `ctx-autopsy` is a **post-mortem** tool for dead agent sessions. Given a saved request body or a finished
 session log, it decomposes the *top-level* request fields (most tools only count `messages`, so request-level
-hidden fields stay invisible) and groups session events by turn, surfacing the last error verbatim. It also
+hidden fields stay invisible) and groups session events by turn, surfacing the last error verbatim. In session
+mode it attributes each turn's tokens to event **types** (count lies, tokens don't) and flags **retry storms**
+(≥3 retries with their actually-observed failure codes) — a retry re-sends the whole context, so a token flood
+is often a symptom of a rate-limit retry storm, with the lever in backoff rather than compaction. It also
 **prescribes the smallest fix**: cap a hidden field, drop an oversized tool definition, or fold the oldest
 history — ranked by risk, with the resulting size computed. No proxy, no replay, no integration.
 
