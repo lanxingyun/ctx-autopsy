@@ -22,6 +22,21 @@ writeFileSync(
     messages: [{ role: "user", content: "hello ".repeat(5000) }],
   }),
 );
+// 会话处方需要一份带重试风暴 + 最后错误的日志，验证 session --prescribe 真给改法。
+const ses = join(dir, "session.jsonl");
+writeFileSync(
+  ses,
+  [
+    JSON.stringify({ type: "turn/start", data: { turn: 1 } }),
+    ...Array.from({ length: 4 }, (_, i) =>
+      JSON.stringify({ type: "llm/retry", data: { turn: 1, retry: i + 1 } }),
+    ),
+    JSON.stringify({
+      type: "turn/end",
+      data: { turn: 1, reason: { kind: "error", error: { code: "RATE_LIMIT", message: "429 rate limit" } } },
+    }),
+  ].join("\n"),
+);
 
 let pass = 0;
 const failures = [];
@@ -53,7 +68,9 @@ try {
   run("extra positional", ["request", req, "extra.json"], 2, /unexpected argument\(s\): extra.json/);
   run("latest on request", ["request", req, "--latest"], 2, /--latest is only valid for session/);
   run("latest without file on request", ["request", "--latest"], 2, /--latest is only valid for session/);
-  run("prescribe on session", ["session", req, "--prescribe"], 2, /--prescribe is only valid for request/);
+  run("prescribe on session gives remedies", ["session", ses, "--prescribe"], 0, /处方（自己能改/);
+  run("session prescribe shows retry-storm lever", ["session", ses, "--prescribe"], 0, /retry-storm \(lever: self\)/);
+  run("session prescribe json has prescription", ["session", ses, "--prescribe", "--json"], 0, /"prescription"/);
   run("latest + file on session", ["session", req, "--latest"], 2, /cannot be combined/);
 } finally {
   rmSync(dir, { recursive: true, force: true });

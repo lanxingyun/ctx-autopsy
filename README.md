@@ -70,6 +70,24 @@ total     924.2 KiB · ~248.0k tok · window 200.0k · OVER by ~48.0k
 - **有损档（fold-history）**：折叠最旧的消息，按比例标 `medium`/`high` 风险。
 - **救不了的情况会明说**：单条消息本身就超过窗口时，折叠等于截断内容——必须让生产方拆分；可能不止一条，处方会全部列出。
 
+## 会话处方：不只是窗口爆掉
+
+`ctx-autopsy session <log> --prescribe` 给的是"改哪里"。493 个真实死亡会话验尸后，只有 9 个死于 context/413——其余死于限流 / 配额 / 凭证 / 上游错误 / 重试风暴，旧版只报病因不给改法。现在每条处方带**证据**（哪一轮、什么失败码、重试几次）、**杠杆**（`self` 自己能改 / `provider` 换源或等恢复 / `context` 去 request 层）和**边界**：
+
+```
+处方（自己能改 2 / 换源等恢复 1 / 去 request 层 1）
+  [high] retry-storm (lever: self)
+    证据：turn 3 重试 10 次 / 6 次尝试；实际观测失败码 QUOTA(observed), SERVER(observed)
+    动作：限制每轮重试上限 + 指数退避 + 抖动；重试时不要重发整段上下文
+    边界：token 反复累计的杠杆在重试策略，不在压缩历史
+  [high] quota (lever: provider)
+    证据：turn 4 最后错误 RATE_LIMIT：Free usage limit reached... subscribe
+    动作：额度用尽（不是瞬时限流）：换 provider / 升级套餐；退避无效
+    边界：message 明说额度用尽，code=RATE_LIMIT 是误标
+```
+
+不伪造处方：未知死亡码标"判不了"；原始 token 累积只作量级提示、不冒充超窗诊断。
+
 ## 安装
 
 尚未发布 npm。现在：
@@ -79,7 +97,7 @@ git clone https://github.com/lanxingyun/ctx-autopsy
 cd ctx-autopsy
 npm link                 # 把 ctx-autopsy 放到 PATH；不想全局链接就始终用 node src/cli.js
 ctx-autopsy --help
-npm test                 # 29 条单元自测 + 10 条 CLI 契约
+npm test                 # 46 条单元自测 + 12 条 CLI 契约
 ```
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -152,9 +170,12 @@ session log, it decomposes the *top-level* request fields (most tools only count
 hidden fields stay invisible) and groups session events by turn, surfacing the last error verbatim. In session
 mode it attributes each turn's tokens to event **types** (count lies, tokens don't) and flags **retry storms**
 (≥3 retries with their actually-observed failure codes) — a retry re-sends the whole context, so a token flood
-is often a symptom of a rate-limit retry storm, with the lever in backoff rather than compaction. It also
-**prescribes the smallest fix**: cap a hidden field, drop an oversized tool definition, or fold the oldest
-history — ranked by risk, with the resulting size computed. No proxy, no replay, no integration.
+is often a symptom of a rate-limit retry storm, with the lever in backoff rather than compaction. `session --prescribe`
+then gives **evidence-based remedies with a lever** (`self` / `provider` / `context`) — a 493-session autopsy
+found only 9 died of context/413, so diagnosis alone left most deaths uncured; unknown codes get "判不了"
+instead of an invented cure. It also **prescribes the smallest fix** in request mode: cap a hidden field, drop
+an oversized tool definition, or fold the oldest history — ranked by risk, with the resulting size computed.
+No proxy, no replay, no integration.
 
 If you want live capture, a UI, or per-tool composition over time, use
 [context-lens](https://github.com/larsderidder/context-lens). If you want cost aggregation, use

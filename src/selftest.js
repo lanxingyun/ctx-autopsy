@@ -12,6 +12,7 @@ import { analyzeRequest, analyzeSession, biggestMessages, classifyKey, decompose
 import { isLatestTarget, parseArgs } from "./args.js";
 import { findLatestSession, readJsonRequest, readSession, stripBanner } from "./parse.js";
 import { prescribe } from "./prescribe.js";
+import { prescribeSession } from "./prescribe-session.js";
 import { estimateTokens } from "./tokens.js";
 
 export function selftest() {
@@ -435,6 +436,74 @@ export function selftest() {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // ★ 2026-12-03：会话处方——把 493 验尸发现的死亡分类映射成有证据、有边界的改法。
+  check("prescribeSession gives a self-fix for a retry storm with observed cause", () => {
+    const analysis = {
+      retryStorms: [{ turn: 3, retries: 10, attempts: 6, reasons: ["SERVER(observed)", "RATE_LIMIT(observed)"] }],
+      lastError: null,
+    };
+    const plan = prescribeSession(analysis);
+    eq(plan.needed, true);
+    const storm = plan.remedies.find((r) => r.kind === "retry-storm");
+    ok(storm, "storm remedy present");
+    eq(storm.lever, "self"); // 重试策略是自己能改的
+    ok(storm.evidence.includes("10 次"));
+    ok(storm.evidence.includes("SERVER(observed)"));
+    eq(plan.summary.selfFixable, 1);
+  });
+
+  check("prescribeSession maps death codes to the right lever", () => {
+    const cases = [
+      ["RATE_LIMIT", "self"],
+      ["MISSING_CREDENTIAL", "self"],
+      ["QUOTA", "provider"],
+      ["SERVER", "provider"],
+      ["CONTEXT_WINDOW_EXCEEDED", "context"],
+    ];
+    for (const [code, lever] of cases) {
+      const plan = prescribeSession({
+        retryStorms: [],
+        lastError: { turn: 1, code, message: "x" },
+      });
+      const r = plan.remedies.find((x) => x.evidence.includes(code));
+      ok(r, `remedy for ${code}`);
+      eq(r.lever, lever, `${code} lever`);
+    }
+  });
+
+  check("prescribeSession overrides RATE_LIMIT code when message says quota exhausted", () => {
+    const plan = prescribeSession({
+      retryStorms: [],
+      lastError: { turn: 4, code: "RATE_LIMIT", message: "Free usage limit reached. Subscribe to Go to keep going" },
+    });
+    const r = plan.remedies[0];
+    eq(r.kind, "quota"); // 不是 backoff-or-switch
+    eq(r.lever, "provider"); // 退避等不回额度
+    ok(r.action.includes("退避无效"));
+  });
+
+  check("prescribeSession does not invent a cure for an unknown code", () => {
+    const plan = prescribeSession({
+      retryStorms: [],
+      lastError: { turn: 2, code: "MYSTERY_CODE", message: "something odd happened" },
+    });
+    eq(plan.remedies[0].kind, "unknown");
+    eq(plan.remedies[0].lever, "unknown");
+    ok(plan.remedies[0].note.includes("不伪造"));
+  });
+
+  check("prescribeSession downgrades raw accumulation to a hint, not a diagnosis", () => {
+    const plan = prescribeSession({
+      retryStorms: [],
+      lastError: null,
+      overflowTurn: 2,
+    });
+    const hint = plan.remedies.find((r) => r.kind === "context-hint");
+    ok(hint, "hint present");
+    eq(hint.priority, "low");
+    ok(hint.action.includes("不是超窗证据"));
   });
 
   return { pass, fail, failures };

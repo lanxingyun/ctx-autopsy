@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.3 — 2026-12-03
+
+- `session --prescribe` now gives **remedies**, not just diagnosis. A 493-session autopsy showed only
+  9 died of context/413; the rest died of rate-limit/quota/credential/upstream/retry-storm — the old
+  prescription covered only the 9. New `prescribe-session.js` maps observed evidence to an action,
+  a lever (self / provider / context), and an honest boundary. Retry storms get a self-fix (cap retries
+  + backoff + don't resend whole context); death codes map to the right lever; unknown codes get
+  "判不了" instead of an invented cure; raw token accumulation is downgraded to a hint, not a diagnosis.
+- Caught and fixed a judgment bug in a real run: code `RATE_LIMIT` with message "usage limit reached /
+  subscribe" is **quota exhaustion**, where backoff cannot help — now overridden to `provider`.
+  Selftest 41 → 46; CLI contract 10 → 12. `--prescribe` is now valid on both `request` and `session`.
+
 ## 0.3.2 — 2026-12-03
 
 - `session` 按事件类型记 token（`tokensByType` / `topTypes`），最重轮展开类型占比。

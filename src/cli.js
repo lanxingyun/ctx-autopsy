@@ -18,6 +18,7 @@ import { analyzeRequest, analyzeSession } from "./analyze.js";
 import { findLatestSession, readJsonRequest, readSession } from "./parse.js";
 import { prescribe } from "./prescribe.js";
 import { fmtBytes, fmtTokens } from "./tokens.js";
+import { prescribeSession } from "./prescribe-session.js";
 import { selftest } from "./selftest.js";
 
 const args = process.argv.slice(2);
@@ -119,9 +120,13 @@ function cmdSession(target) {
   const { events, badLines, format } = readSession(file);
   const r = analyzeSession(events, { window: opt("--window", 1_048_576), badLines });
   const top = opt("--top", 5);
+  // ★ 2026-12-03：会话处方。request 模式处方只覆盖"窗口爆掉"，但 493 个真实死亡
+  //   会话里 context/413 只占 9 个——其余死于限流/配额/凭证/上游/重试风暴，过去只报不治。
+  //   --prescribe 现在对会话也给改法，且标明 lever（自己能改 / 换 provider / 去 request 层）。
+  const plan = prescribeSession(r);
 
   if (has("--json")) {
-    console.log(JSON.stringify({ file, format, ...r }, null, 2));
+    console.log(JSON.stringify({ file, format, ...r, prescription: plan }, null, 2));
   } else {
     const win = opt("--window", 1_048_576);
     console.log(`session   ${file}${latest ? " (latest)" : ""}`);
@@ -160,6 +165,17 @@ function cmdSession(target) {
         console.log(`        ${p.type.padEnd(24)} ${fmtTokens(p.tokens).padStart(9)} tok  ${share.toFixed(0).padStart(3)}%`);
       }
     }
+    // 会话处方只在显式请求时打印（默认保持诊断视图简洁）
+    if (has("--prescribe") && plan.needed) {
+      console.log(`\n处方（自己能改 ${plan.summary.selfFixable} / 换源等恢复 ${plan.summary.providerFixable} / 去 request 层 ${plan.summary.contextFixable}）`);
+      for (const m of plan.remedies) {
+        console.log(`  [${m.priority}] ${m.kind} (lever: ${m.lever})`);
+        console.log(`    证据：${m.evidence}`);
+        console.log(`    动作：${m.action}`);
+        console.log(`    边界：${m.note}`);
+      }
+      console.log(`  ${plan.summary.honestNote}`);
+    }
   }
   // 会话模式只有"确实是一次超窗发送失败"才退 1；原始累积超窗不算证据
   const overflowed =
@@ -197,11 +213,8 @@ function main() {
     usage();
     return 2;
   }
-  if (parsed.cmd === "session" && has("--prescribe")) {
-    console.error("--prescribe is only valid for request");
-    usage();
-    return 2;
-  }
+  // ★ 2026-12-03：--prescribe 对 request 和 session 都有效——两种模式各有自己的处方。
+  //   旧版在这里把 session+--prescribe 判为错误，已随会话处方一起取消。
   const cmd = parsed.cmd;
   const target = parsed.target;
   try {
