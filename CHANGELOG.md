@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `session` now detects **retry storms** — the actionable "why" behind a fat turn. Retries
+  re-send the whole context, so a storm shows up as repeated `assistant/message` tokens; before
+  this, a 1.82M-token turn looked like "80% assistant messages" with no cause. Now each turn with
+  ≥3 retries is listed with its retry/attempt counts and the **observed** failure codes
+  (`QUOTA(observed)`, `SERVER(observed)`, …). Cause is read from the finish event's
+  `chunk.reason.failure.code`, deliberately **not** from `policyKey` — that field is the configured
+  retry policy (every category allowed to retry), and reporting it as cause was a false diagnosis
+  caught in a real run. Selftest 39 → 41: a real-shaped 429 attempt yields `RATE_LIMIT(observed)`,
+  and a policy-only `TIMEOUT` must not be reported.
+
 - `session` now shows where the tokens went per turn: each heavy turn lists its top event types
   by **token**, not event count (`assistant/message 1.45M tok 80%`, `tool/result 176k 10%`, …).
   Before, the tool reported a turn's total but not which events inflated it, even though it was

@@ -204,6 +204,41 @@ export function selftest() {
     eq(t.topTypes[0].type, "tool/result");
   });
 
+  // ★ 2026-12-03：重试风暴是"为什么这么大"的可修原因——每次重试重发整段上下文。
+  check("session detects a retry storm and its observed rate-limit cause", () => {
+    const events = [
+      { type: "turn/start", data: { turn: 1 } },
+      ...Array.from({ length: 4 }, (_, i) => ({
+        type: "llm/retry",
+        data: { turn: 1, retry: i + 1, policyKey: '["normal",5,["RATE_LIMIT","TIMEOUT"],500,10000,0.1]' },
+      })),
+      {
+        type: "assistant/attempt",
+        data: {
+          turn: 1,
+          // 真实形状：chunk.type==="finish"，原因在 chunk.reason.failure.code/message
+          stream: [{ chunk: { type: "finish", reason: { kind: "error", failure: { code: "RATE_LIMIT", message: "429: rate limit hit" } } } }],
+        },
+      },
+    ];
+    const r = analyzeSession(events);
+    eq(r.retryStorms.length, 1);
+    eq(r.retryStorms[0].turn, 1);
+    eq(r.retryStorms[0].retries, 4);
+    // 原因只取实际观测到的失败，不把 policyKey 的"允许重试类别"当成"发生了的错"。
+    ok(r.retryStorms[0].reasons.includes("RATE_LIMIT(observed)"), "observed code captured");
+    ok(!r.retryStorms[0].reasons.includes("TIMEOUT"), "policy-only category must NOT be reported as a cause");
+  });
+
+  check("session does not flag normal 1-2 retries as a storm", () => {
+    const events = [
+      { type: "turn/start", data: { turn: 1 } },
+      { type: "llm/retry", data: { turn: 1, retry: 1, policyKey: '["TIMEOUT"]' } },
+      { type: "llm/retry", data: { turn: 2, retry: 1, policyKey: '["SERVER"]' } },
+    ];
+    eq(analyzeSession(events).retryStorms.length, 0, "1 retry per turn is normal tolerance");
+  });
+
   // ---- prescription ----
   check("no prescription when the body already fits", () => {
     const body = { messages: [{ role: "user", content: "hi" }] };

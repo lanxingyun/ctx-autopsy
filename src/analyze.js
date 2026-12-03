@@ -158,6 +158,52 @@ export function analyzeSession(events, { window = 1_048_576, badLines = 0 } = {}
       .sort((a, b) => b.tokens - a.tokens)
       .slice(0, 3);
   }
+
+  // ★ 2026-12-03：找重试风暴——"为什么这一轮这么大"的**可修**答案。
+  //   一次 429 / 上游失败触发重试，每次重试把整段上下文重新发一遍，
+  //   于是 assistant/message 的 token 被反复计入。只报"80% 是 assistant 消息"
+  //   是症状；报"这一轮重试了 10 次、由 429 限流触发"才指向杠杆（退避 / 少重试 / 缩小重发）。
+  //   和 token 归因分开算：重试事件本身很小，但它是大 token 的**原因**。
+  const retryByTurn = new Map();
+  for (const ev of events) {
+    const t = turnOf(ev);
+    if (t === null) continue;
+    const ty = ev?.type ?? "";
+    const d = ev?.data ?? {};
+    if (!retryByTurn.has(t)) {
+      retryByTurn.set(t, { turn: t, retries: 0, attempts: 0, reasons: new Set() });
+    }
+    const rec = retryByTurn.get(t);
+    if (ty === "llm/retry" || ty === "llm/retry-started") {
+      rec.retries += 1;
+      // ★ 不读 policyKey 当原因：它是**配置的重试策略**（列出所有"允许重试"的类别），
+      //   不是这次实际命中的错误。真跑里它把 5 个类别全列上，看着像"5 种错都发生了"，
+      //   其实是误诊。原因只取 assistant/attempt 里实际观测到的失败原文。
+    } else if (ty === "assistant/attempt") {
+      rec.attempts += 1;
+      // 实际失败的 finish 事件：chunk.type==="finish"，原因在 chunk.reason（不是 finish.reason）。
+      // 优先取结构化的 code（SERVER/RATE_LIMIT/...），再退回 message 文本兜底。
+      const stream = Array.isArray(d.stream) ? d.stream : [];
+      for (const s of stream) {
+        const reason = s?.chunk?.type === "finish" ? s.chunk.reason : null;
+        if (!reason || reason.kind !== "error") continue;
+        const code = reason.failure?.code ?? reason.error?.code;
+        const msg = reason.failure?.message ?? reason.error?.message ?? "";
+        if (typeof code === "string" && code) {
+          rec.reasons.add(code + "(observed)");
+        } else if (/429|rate.?limit|限流/i.test(msg)) {
+          rec.reasons.add("RATE_LIMIT(observed)");
+        } else if (msg) {
+          rec.reasons.add("ERROR(observed)");
+        }
+      }
+    }
+  }
+  const retryStorms = [...retryByTurn.values()]
+    .map((r) => ({ ...r, reasons: [...r.reasons].sort() }))
+    .filter((r) => r.retries >= 3) // 1–2 次重试是正常容错；>=3 才算风暴
+    .sort((a, b) => b.retries - a.retries);
+
   let overflowTurn = null;
   // 注意：会话日志是"累积"的，但请求体通常小于累积值——压缩会把旧历史折叠，
   // 且请求里还有日志里没有的隐藏字段。这里只报"原始累积第一次超过窗口"，
@@ -178,6 +224,7 @@ export function analyzeSession(events, { window = 1_048_576, badLines = 0 } = {}
     totalEvents: events.length,
     preludeEvents,
     badLines,
+    retryStorms,
   };
 }
 

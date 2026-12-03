@@ -140,6 +140,16 @@ function cmdSession(target) {
       console.log(`\nlast error (turn ${r.lastError.turn})${r.lastError.code ? ` [${r.lastError.code}]` : ""}`);
       console.log(`  ${r.lastError.message.slice(0, 400)}`);
     }
+    // 重试风暴是"为什么这一轮这么大"的可修答案：每次重试重发整段上下文，
+    // 所以 assistant/message 才会被反复累计。指到杠杆，不只是报症状。
+    if (r.retryStorms?.length) {
+      console.log("\nretry storms (可修：退避 / 少重试 / 缩小重发上下文)");
+      for (const s of r.retryStorms.slice(0, top)) {
+        console.log(
+          `  turn ${String(s.turn).padStart(4)}  ${String(s.retries).padStart(3)} retries · ${String(s.attempts).padStart(3)} attempts  reasons: ${s.reasons.join(", ") || "?"}`,
+        );
+      }
+    }
     console.log("\nheaviest turns");
     for (const t of r.heaviest.slice(0, top)) {
       console.log(`  turn ${String(t.turn).padStart(4)}  ${fmtTokens(t.tokens).padStart(9)} tok  ${String(t.events).padStart(5)} events  ${fmtBytes(t.bytes)}`);
